@@ -841,10 +841,14 @@ export default class GhostWriterManagerPlugin extends Plugin {
 
 		// Fetch the last post that is already scheduled in Ghost — the new post
 		// must be slotted in after it, respecting the configured interval.
+		// Exclude this note's own post: when rescheduling an already scheduled
+		// post it would otherwise be used as its own anchor, pushing the new
+		// date one interval past its current date.
 		let lastScheduled: GhostPost | undefined;
+		const ownId = String(cache?.frontmatter?.[idKey] ?? '');
 		try {
 			const posts = await this.ghostClient.getPosts(
-				'status:scheduled',
+				ownId ? `status:scheduled+id:-'${ownId}'` : 'status:scheduled',
 				1,
 				'published_at desc'
 			);

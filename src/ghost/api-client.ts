@@ -254,7 +254,22 @@ export class GhostAPIClient {
 	async updatePost(postId: string, post: Partial<GhostPost>): Promise<GhostPost> {
 		try {
 			// First, get the current post to retrieve updated_at
-			const currentPost = await this.getPost(postId);
+			let currentPost = await this.getPost(postId);
+
+			// Ghost rejects a direct published → scheduled transition with
+			// 422 "Your post is already published, please reload your page."
+			// Its own editor requires unpublishing first, so revert the post to
+			// draft before applying the schedule.
+			if (currentPost.status === 'published' && post.status === 'scheduled') {
+				console.debug('[Ghost API] Post is published; reverting to draft before rescheduling');
+				const revertResponse = await this.makeRequest(`/posts/${postId}/`, 'PUT', {
+					posts: [{ status: 'draft', updated_at: currentPost.updated_at }]
+				});
+				if (revertResponse.status !== 200) {
+					throw new Error(`Failed to unpublish post before rescheduling: ${revertResponse.status} ${revertResponse.text}`);
+				}
+				currentPost = (revertResponse.json as { posts: GhostPost[] }).posts[0];
+			}
 
 			// Include updated_at from current post for version control
 			const postWithVersion = {
