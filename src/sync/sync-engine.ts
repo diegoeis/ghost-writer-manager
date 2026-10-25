@@ -50,7 +50,7 @@ export class SyncEngine {
 			}
 
 			// Check if sync is disabled
-			if (metadata.no_sync) {
+			if (metadata.prevent_sync) {
 				return false;
 			}
 
@@ -140,7 +140,12 @@ export class SyncEngine {
 			}
 
 			// Add optional fields — send null to explicitly clear values in Ghost
-			postData.excerpt = metadata.excerpt || null;
+			//
+			// NOTE: Ghost's Admin API `excerpt` field is read-only/auto-generated
+			// (a plain-text truncation of the post content) and is silently
+			// ignored on create/update. The writable field — and the one shown
+			// as "Excerpt" in Ghost's admin UI — is `custom_excerpt`.
+			postData.custom_excerpt = metadata.excerpt || null;
 			postData.feature_image = metadata.feature_image || null;
 			if (metadata.tags.length > 0) {
 				postData.tags = metadata.tags.map(name => ({ name }));
@@ -151,7 +156,7 @@ export class SyncEngine {
 				title,
 				lexical: lexical.substring(0, 200) + '...',
 				lexicalLength: lexical.length,
-				excerpt: metadata.excerpt,
+				custom_excerpt: metadata.excerpt,
 				tags: metadata.tags,
 				status,
 				published_at: publishedAt,

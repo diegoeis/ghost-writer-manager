@@ -328,6 +328,22 @@ function parseInlineFormatting(text: string): LexicalNode[] {
 	// Simple parser for inline formatting
 	// This is a basic implementation - can be enhanced later
 
+	// Replace [text](url) FIRST, before bold/italic/code.
+	//
+	// URLs routinely contain underscores and asterisks (e.g. PDF filenames
+	// like "jm_vargo_lusch_2004.pdf"). If the bold/italic regexes below ran
+	// first, a pair of underscores inside the URL would be misread as an
+	// `_italic_` marker, splicing `{{ITALIC}}...{{/ITALIC}}` tags into the
+	// middle of the URL and corrupting the link. To avoid that, the URL is
+	// pulled out into `linkUrls` and replaced with a numeric-only token
+	// (`{{LINK:0}}`) that no later regex can misinterpret; the link text
+	// stays inline so bold/italic/code can still apply to it.
+	const linkUrls: string[] = [];
+	current = current.replace(/\[(.+?)\]\((.+?)\)/g, (_, linkText: string, url: string) => {
+		const index = linkUrls.push(url) - 1;
+		return `{{LINK:${index}}}${linkText}{{/LINK}}`;
+	});
+
 	// Replace **bold** and __bold__
 	current = current.replace(/\*\*(.+?)\*\*/g, (_, content) => {
 		return `{{BOLD}}${content}{{/BOLD}}`;
@@ -347,11 +363,6 @@ function parseInlineFormatting(text: string): LexicalNode[] {
 	// Replace `code`
 	current = current.replace(/`(.+?)`/g, (_, content) => {
 		return `{{CODE}}${content}{{/CODE}}`;
-	});
-
-	// Replace [text](url)
-	current = current.replace(/\[(.+?)\]\((.+?)\)/g, (_, text, url) => {
-		return `{{LINK:${url}}}${text}{{/LINK}}`;
 	});
 
 	// Parse the marked-up text
@@ -398,7 +409,8 @@ function parseInlineFormatting(text: string): LexicalNode[] {
 			});
 			i += 2; // Skip {{/CODE}}
 		} else if (segment.startsWith('{{LINK:')) {
-			const url = segment.match(/\{\{LINK:(.+?)\}\}/)?.[1] || '';
+			const linkIndex = Number(segment.match(/\{\{LINK:(\d+)\}\}/)?.[1]);
+			const url = linkUrls[linkIndex] || '';
 			i++;
 			nodes.push({
 				type: 'link',

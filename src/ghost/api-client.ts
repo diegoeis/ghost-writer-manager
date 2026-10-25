@@ -263,7 +263,7 @@ export class GhostAPIClient {
 			};
 
 			console.debug('[Ghost API] Sending update with fields:', Object.keys(postWithVersion));
-			console.debug('[Ghost API] Excerpt value:', postWithVersion.excerpt);
+			console.debug('[Ghost API] Custom excerpt value:', postWithVersion.custom_excerpt);
 			console.debug('[Ghost API] Full post data:', JSON.stringify(postWithVersion, null, 2).substring(0, 500));
 
 			const response = await this.makeRequest(`/posts/${postId}/`, 'PUT', { posts: [postWithVersion] });

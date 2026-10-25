@@ -450,7 +450,12 @@ export class CalendarView extends ItemView {
 		void this.refresh();
 	}
 
-	private async refresh(): Promise<void> {
+	/**
+	 * Reload posts and re-render. Public so callers outside the view (e.g. the
+	 * schedule-current-note command) can refresh the calendar without the user
+	 * having to click the refresh button themselves.
+	 */
+	async refresh(): Promise<void> {
 		this.selectedDay = null;
 		this.updateMonthLabel();
 		await this.loadPostsForMonth();

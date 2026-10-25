@@ -519,9 +519,9 @@ export default class GhostWriterManagerPlugin extends Plugin {
 				`${prefix}published_at: "${post.published_at ?? ''}"`,
 				`${prefix}featured: ${post.featured ? 'true' : 'false'}`,
 				`${prefix}tags: ${tagsYaml}`,
-				`${prefix}excerpt: "${post.excerpt ?? ''}"`,
+				`${prefix}excerpt: "${post.custom_excerpt ?? post.excerpt ?? ''}"`,
 				`${prefix}feature_image: "${post.feature_image ?? ''}"`,
-				`${prefix}no_sync: false`,
+				`${prefix}prevent_sync: false`,
 				`${prefix}id: ${post.id}`,
 				`${prefix}slug: ${post.slug}`,
 				`${prefix}url: ${ghostUrl}`
@@ -603,9 +603,9 @@ export default class GhostWriterManagerPlugin extends Plugin {
 					published_at: `"${post.published_at ?? ''}"`,
 					featured: post.featured ? 'true' : 'false',
 					tags: tagsYaml,
-					excerpt: `"${post.excerpt ?? ''}"`,
+					excerpt: `"${post.custom_excerpt ?? post.excerpt ?? ''}"`,
 					feature_image: `"${post.feature_image ?? ''}"`,
-					no_sync: 'false',
+					prevent_sync: 'false',
 					id: post.id,
 					slug: post.slug,
 					url: ghostUrl
@@ -710,10 +710,12 @@ export default class GhostWriterManagerPlugin extends Plugin {
 			cache = this.app.metadataCache.getFileCache(file);
 		}
 
-		// Check no_sync flag
-		const noSyncKey = `${this.settings.yamlPrefix}no_sync`;
-		if (cache?.frontmatter?.[noSyncKey] === true || cache?.frontmatter?.[noSyncKey] === 'true') {
-			new Notice('Sync is disabled for this note (no_sync: true).');
+		// Check prevent_sync flag (falls back to the deprecated no_sync key for older notes)
+		const preventSyncKey = `${this.settings.yamlPrefix}prevent_sync`;
+		const legacyNoSyncKey = `${this.settings.yamlPrefix}no_sync`;
+		const preventSyncValue: unknown = cache?.frontmatter?.[preventSyncKey] ?? cache?.frontmatter?.[legacyNoSyncKey];
+		if (preventSyncValue === true || preventSyncValue === 'true') {
+			new Notice('Sync is disabled for this note (prevent_sync: true).');
 			return;
 		}
 
@@ -805,22 +807,62 @@ export default class GhostWriterManagerPlugin extends Plugin {
 			return;
 		}
 
-		// Fetch the most recent published or scheduled post
-		let lastPost: GhostPost | undefined;
+		// Respect prevent_sync — scheduling a note that opted out of sync makes no sense.
+		let cache = this.app.metadataCache.getFileCache(file);
+		const preventSyncKey = `${this.settings.yamlPrefix}prevent_sync`;
+		const legacyNoSyncKey = `${this.settings.yamlPrefix}no_sync`;
+		const preventSyncValue: unknown = cache?.frontmatter?.[preventSyncKey] ?? cache?.frontmatter?.[legacyNoSyncKey];
+		if (preventSyncValue === true || preventSyncValue === 'true') {
+			new Notice('Sync is disabled for this note (prevent_sync: true).');
+			return;
+		}
+
+		// If the post hasn't been created in Ghost yet (no ghost_id in frontmatter),
+		// sync it first so there is something to schedule.
+		const idKey = `${this.settings.yamlPrefix}id`;
+		if (!cache?.frontmatter?.[idKey]) {
+			new Notice('Post not yet in ghost — syncing first…');
+			await this.syncCurrentNote(file);
+
+			// The sync engine writes the new ghost_id back to frontmatter a few
+			// seconds after creating the post (to avoid retriggering auto-sync).
+			// Poll briefly for it to land before continuing.
+			for (let i = 0; i < 20; i++) {
+				cache = this.app.metadataCache.getFileCache(file);
+				if (cache?.frontmatter?.[idKey]) break;
+				await new Promise(resolve => activeWindow.setTimeout(resolve, 300));
+			}
+
+			if (!cache?.frontmatter?.[idKey]) {
+				new Notice('Could not confirm the post was created in ghost. Try scheduling again.');
+				return;
+			}
+		}
+
+		// Fetch the last post that is already scheduled in Ghost — the new post
+		// must be slotted in after it, respecting the configured interval.
+		let lastScheduled: GhostPost | undefined;
 		try {
 			const posts = await this.ghostClient.getPosts(
-				'status:[published,scheduled]',
-				10,
+				'status:scheduled',
+				1,
 				'published_at desc'
 			);
-			lastPost = posts[0];
+			lastScheduled = posts[0];
 		} catch (error) {
 			new Notice(`Failed to fetch posts from Ghost: ${(error as Error).message}`);
 			return;
 		}
 
-		// Calculate the new scheduled date
-		const base = lastPost?.published_at ? new Date(lastPost.published_at) : new Date();
+		// Calculate the new scheduled date: interval days after the last
+		// scheduled post, or interval days from now if nothing is scheduled yet.
+		// Never let it fall in the past (e.g. if the last "scheduled" post's
+		// date has already elapsed).
+		const now = new Date();
+		const anchor = lastScheduled?.published_at && new Date(lastScheduled.published_at) > now
+			? new Date(lastScheduled.published_at)
+			: now;
+		const base = new Date(anchor);
 		base.setDate(base.getDate() + this.settings.schedulingIntervalDays);
 
 		const [hh, mm] = this.settings.defaultPublishTime.split(':').map(Number);
@@ -831,7 +873,7 @@ export default class GhostWriterManagerPlugin extends Plugin {
 
 		// Read current frontmatter to check for existing date
 		const content = await this.app.vault.read(file);
-		const cache = this.app.metadataCache.getFileCache(file);
+		cache = this.app.metadataCache.getFileCache(file);
 		const existingDate = cache?.frontmatter?.[`${this.settings.yamlPrefix}published_at`] as string | undefined;
 
 		const applyDate = async (): Promise<void> => {
@@ -840,7 +882,28 @@ export default class GhostWriterManagerPlugin extends Plugin {
 				[`${this.settings.yamlPrefix}published`]: 'true',
 			});
 			await this.app.vault.modify(file, updated);
+
+			// Wait for the metadata cache to pick up the new frontmatter before
+			// pushing to Ghost, otherwise the sync engine can read a stale cache
+			// and send the old (or no) published_at.
+			for (let i = 0; i < 20; i++) {
+				const updatedCache = this.app.metadataCache.getFileCache(file);
+				if (updatedCache?.frontmatter?.[`${this.settings.yamlPrefix}published_at`] === newIso) break;
+				await new Promise(resolve => activeWindow.setTimeout(resolve, 150));
+			}
+
+			// Actually write the schedule to Ghost — updating the note's
+			// frontmatter alone does nothing on its own.
+			await this.syncCurrentNote(file);
 			new Notice(`Scheduled for ${newDateLabel}`);
+
+			// Refresh any open editorial calendar so the new schedule shows up
+			// without the user having to click refresh.
+			for (const leaf of this.app.workspace.getLeavesOfType(CALENDAR_VIEW_TYPE)) {
+				if (leaf.view instanceof CalendarView) {
+					await leaf.view.refresh();
+				}
+			}
 		};
 
 		if (existingDate) {

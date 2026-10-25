@@ -14,7 +14,7 @@ ${prefix}featured: false
 ${prefix}tags: []
 ${prefix}excerpt: ""
 ${prefix}feature_image: ""
-${prefix}no_sync: false
+${prefix}prevent_sync: false
 ---
 
 `;
@@ -43,7 +43,7 @@ Write your members-only content here...
 export function hasGhostProperties(content: string, prefix: string): boolean {
 	// Escape special regex characters in prefix
 	const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	const ghostPropertyPattern = new RegExp(`^${escapedPrefix}(post_access|published|published_at|featured|tags|excerpt|feature_image|no_sync|id|slug):`, 'm');
+	const ghostPropertyPattern = new RegExp(`^${escapedPrefix}(post_access|published|published_at|featured|tags|excerpt|feature_image|prevent_sync|no_sync|id|slug):`, 'm');
 	return ghostPropertyPattern.test(content);
 }
 
@@ -53,7 +53,7 @@ export function hasGhostProperties(content: string, prefix: string): boolean {
  */
 export function findGhostPropertyPrefixes(content: string): string[] {
 	const prefixes = new Set<string>();
-	const ghostKeys = ['post_access', 'published', 'published_at', 'featured', 'tags', 'excerpt', 'feature_image', 'no_sync', 'id', 'slug'];
+	const ghostKeys = ['post_access', 'published', 'published_at', 'featured', 'tags', 'excerpt', 'feature_image', 'prevent_sync', 'no_sync', 'id', 'slug'];
 	const lines = content.split('\n');
 
 	for (const line of lines) {
@@ -90,7 +90,7 @@ export function extractFrontmatter(content: string): { frontmatter: string; body
  * Remove Ghost properties with old prefixes from frontmatter
  */
 export function removeOldGhostProperties(frontmatter: string, currentPrefix: string): string {
-	const ghostKeys = ['post_access', 'published', 'published_at', 'featured', 'tags', 'excerpt', 'feature_image', 'no_sync', 'id', 'slug'];
+	const ghostKeys = ['post_access', 'published', 'published_at', 'featured', 'tags', 'excerpt', 'feature_image', 'prevent_sync', 'no_sync', 'id', 'slug'];
 	const lines = frontmatter.split('\n');
 	const filteredLines: string[] = [];
 
@@ -121,22 +121,33 @@ export function removeOldGhostProperties(frontmatter: string, currentPrefix: str
 }
 
 /**
- * Get list of missing Ghost properties
+ * Get list of missing Ghost properties.
+ *
+ * Each "slot" is checked against its current key name plus any deprecated
+ * aliases, so a note created before a property rename (e.g. `no_sync` →
+ * `prevent_sync`) isn't treated as missing the new key and doesn't get a
+ * duplicate property appended.
  */
 function getMissingGhostProperties(frontmatter: string, prefix: string): string[] {
-	const allGhostKeys = ['post_access', 'published', 'published_at', 'featured', 'tags', 'excerpt', 'feature_image', 'no_sync'];
+	const slots: Record<string, string[]> = {
+		post_access: ['post_access'],
+		published: ['published'],
+		published_at: ['published_at'],
+		featured: ['featured'],
+		tags: ['tags'],
+		excerpt: ['excerpt'],
+		feature_image: ['feature_image'],
+		prevent_sync: ['prevent_sync', 'no_sync'],
+	};
 	const lines = frontmatter.split('\n');
-	const existingKeys = new Set<string>();
 
-	for (const line of lines) {
-		for (const key of allGhostKeys) {
-			if (line.match(new RegExp(`^${prefix}${key}:`))) {
-				existingKeys.add(key);
-			}
-		}
-	}
-
-	return allGhostKeys.filter(key => !existingKeys.has(key));
+	return Object.keys(slots).filter(slot => {
+		const aliases = slots[slot];
+		const hasAlias = lines.some(line =>
+			aliases.some(key => line.match(new RegExp(`^${prefix}${key}:`)))
+		);
+		return !hasAlias;
+	});
 }
 
 /**
@@ -178,7 +189,7 @@ export function addGhostPropertiesToContent(content: string, settings: GhostWrit
 			'tags': '[]',
 			'excerpt': '""',
 			'feature_image': '""',
-			'no_sync': 'false'
+			'prevent_sync': 'false'
 		};
 
 		for (const key of missingProps) {
@@ -200,7 +211,7 @@ ${prefix}featured: false
 ${prefix}tags: []
 ${prefix}excerpt: ""
 ${prefix}feature_image: ""
-${prefix}no_sync: false`;
+${prefix}prevent_sync: false`;
 
 		return `---
 ${ghostProperties}

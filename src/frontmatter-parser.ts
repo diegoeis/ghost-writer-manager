@@ -11,7 +11,7 @@ export interface GhostMetadata {
 	tags: string[];
 	excerpt: string;
 	feature_image: string;
-	no_sync: boolean;
+	prevent_sync: boolean;
 	ghost_id?: string; // Ghost post ID if already synced
 	slug?: string; // Custom slug
 	ghost_url?: string; // Ghost editor URL for this post
@@ -146,7 +146,10 @@ export function parseGhostMetadata(
 
 	const featured = parseBool(get('featured'));
 	const published = parseBool(get('published'));
-	const no_sync = parseBool(get('no_sync'));
+	// `prevent_sync` is the current property name; `no_sync` is kept as a
+	// deprecated fallback for notes created before the rename.
+	const preventSyncValue = get('prevent_sync') ?? get('no_sync');
+	const prevent_sync = parseBool(preventSyncValue);
 
 	console.debug('[Ghost Parse] Featured value:', get('featured'), '=> parsed:', featured);
 	console.debug('[Ghost Parse] Published value:', get('published'), '=> parsed:', published);
@@ -177,7 +180,7 @@ export function parseGhostMetadata(
 		tags,
 		excerpt,
 		feature_image,
-		no_sync,
+		prevent_sync,
 		ghost_id: get('id') ? String(get('id')) : undefined,
 		slug: get('slug') ? String(get('slug')) : undefined,
 		ghost_url: get('url') ? String(get('url')) : undefined

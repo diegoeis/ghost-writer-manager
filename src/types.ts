@@ -53,7 +53,18 @@ export interface GhostPost {
 	visibility: GhostPostAccess; // Ghost API uses 'visibility' field
 	featured: boolean;
 	feature_image: string | null;
+	/**
+	 * Auto-generated, read-only excerpt derived by Ghost from the post's
+	 * content. Ghost ignores this field if sent in a create/update request —
+	 * it cannot be set directly. Use `custom_excerpt` to control the excerpt.
+	 */
 	excerpt: string | null;
+	/**
+	 * Writable excerpt field. This is what the "Excerpt" field in Ghost's
+	 * admin UI actually maps to, and the only excerpt field the Admin API
+	 * accepts on create/update.
+	 */
+	custom_excerpt: string | null;
 	tags: Array<{ name: string }>;
 	published_at: string | null;
 	updated_at: string;
